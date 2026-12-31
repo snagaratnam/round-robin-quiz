@@ -15,7 +15,7 @@ body{margin:0;background:var(--page);color:var(--ink);font:17px/1.45 "Bricolage 
 main{max-width:640px;margin:0 auto;padding:20px 16px 64px}
 nav{position:sticky;top:0;z-index:2;background:var(--ink)}
 nav div{max-width:640px;margin:0 auto;display:flex}
-nav button{flex:1;min-height:52px;border:0;border-radius:0;background:none;color:#fff;border-bottom:4px solid transparent}
+nav button{flex:1;padding:8px 4px;min-height:52px;border:0;border-radius:0;background:none;color:#fff;border-bottom:4px solid transparent}
 nav button[aria-current=page]{border-bottom-color:#fff}
 h1{font-size:clamp(34px,10vw,52px);line-height:1;letter-spacing:-.03em;margin:12px 0 10px;overflow-wrap:anywhere}
 h2{font-size:22px;margin:32px 0 10px}
@@ -77,6 +77,7 @@ td.own{background:var(--c);font-weight:600}
 <button data-act="view" data-v="setup">Players</button>
 <button data-act="view" data-v="rounds">Rounds</button>
 <button data-act="view" data-v="results">Results</button>
+<button data-act="view" data-v="tv">TV</button>
 </div></nav>
 <main id="app"></main>
 <script>
@@ -84,10 +85,10 @@ td.own{background:var(--c);font-weight:600}
 const KEY = "round-robin-quiz-v1";
 const ROUND_WORTH = 5; // every round is rescaled to this many points
 const COLOURS = ["#ffc53d","#7cc8ff","#ff9384","#8fe0a8","#c9a6ff","#ffab57","#f7a1cd","#6fdad1"];
-const blank = () => ({players:[], scores:{}, view:"setup", round:0, shown:0, next:0});
+const blank = () => ({players:[], scores:{}, view:"setup", round:0, shown:0, next:0, tvCode:"", tvHide:false});
 let S = blank();
 try { const old = JSON.parse(localStorage.getItem(KEY)); if (old && Array.isArray(old.players)) S = {...S, ...old}; } catch {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} sendBoard(); };
 
 /* ---------- scoring ---------- */
 const scoreOf = (writer, player) => { const v = (S.scores[writer] || {})[player]; return Number.isFinite(v) ? v : null; };
@@ -120,7 +121,76 @@ const fmt = n => n === null ? "–" : String(Math.round(n * 100) / 100);
 const ord = n => n + (n % 100 > 10 && n % 100 < 14 ? "th" : ["th","st","nd","rd"][n % 10] || "th");
 const doneCount = () => S.players.filter(p => complete(p.id)).length;
 
+/* ---------- TV scoreboard ---------- */
+// Everything the TV shows. Hidden totals are left out entirely, not just covered up.
+function board() {
+  const n = S.players.length;
+  if (n < 2) return null;
+  const all = standings(), d = doneCount(), w = S.players[Math.min(S.round, n - 1)];
+  const open = !S.tvHide || S.shown >= n, final = d === n && (S.view === "results" || open);
+  const full = r => ({id: r.p.id, name: nameOf(r.p), colour: r.p.colour, place: r.total ? r.place : 0, total: r.total,
+    parts: S.players.map(x => points(x.id, r.p.id) || 0), gain: final ? null : points(w.id, r.p.id)});
+  let rows;
+  if (open) rows = all.map(full);
+  else if (S.shown) rows = all.map((r, i) => i < n - S.shown ? {id: "slot" + i, name: "", colour: "#ffffff", place: r.place} : full(r));
+  else rows = S.players.map(p => ({id: p.id, name: nameOf(p), colour: p.colour}));
+  const champs = all.filter(r => r.place === 1);
+  if (final) return {rows, worth: ROUND_WORTH, colour: open ? champs[0].p.colour : "#ffffff", count: `All ${n} rounds played`,
+    title: open ? champs.map(r => nameOf(r.p)).join(" & ") + (champs.length > 1 ? " win" : " wins") : "Final scores", sub: ""};
+  return {rows, worth: ROUND_WORTH, colour: w.colour, count: `Round ${S.players.indexOf(w) + 1} of ${n}`,
+    title: w.topic.trim() || nameOf(w) + "'s round", sub: w.topic.trim() ? "Hosted by " + nameOf(w) : ""};
+}
+let peer = null, conn = null, acked = 0, tvStatus = "", tvTimer = 0;
+function sendBoard() {
+  const b = board();
+  try { localStorage.setItem("round-robin-quiz-board", JSON.stringify(b)); } catch {}
+  if (conn && conn.open) conn.send({type: "board", board: b});
+}
+function setTv(text) { tvStatus = text; const el = document.getElementById("tvStatus"); if (el) el.textContent = text; }
+function dropTv() { clearTimeout(tvTimer); if (peer) peer.destroy(); peer = conn = null; }
+function loadPeer() {
+  return window.Peer ? Promise.resolve() : new Promise((ok, no) => {
+    const s = document.createElement("script"); s.src = "peerjs.min.js"; s.onload = ok; s.onerror = no; document.head.append(s);
+  });
+}
+async function linkTv() {
+  dropTv();
+  if (!S.tvCode) return setTv("");
+  setTv("Connecting…");
+  const retry = why => { setTv(why); clearTimeout(tvTimer); tvTimer = setTimeout(linkTv, 4000); };
+  try { await loadPeer(); } catch { return retry("Can't load the TV connection. Trying again."); }
+  dropTv();
+  const me = peer = new Peer(undefined, {});
+  tvTimer = setTimeout(() => { if (me === peer) retry("Can't reach the TV yet. Check both devices are on the same Wi-Fi. Trying again."); }, 15000);
+  me.on("open", () => {
+    if (me !== peer) return;
+    const c = conn = me.connect("round-robin-quiz-tv-" + S.tvCode, {reliable: true, serialization: "json"});
+    c.on("open", () => sendBoard());
+    c.on("data", () => { if (c !== conn) return; clearTimeout(tvTimer); acked = Date.now(); if (tvStatus !== "Connected") setTv("Connected"); });
+    c.on("close", () => { if (c === conn) retry("Lost the TV. Trying again."); });
+  });
+  me.on("error", e => { if (me === peer && !(conn && conn.open)) retry(e.type === "peer-unavailable" ? "No TV found with that code. Check the TV page is open. Trying again." : "Can't connect yet. Trying again."); });
+}
+// Heartbeat: the TV answers every board, so silence means the link has died.
+setInterval(() => { if (!conn || !conn.open) return; if (acked && Date.now() - acked > 13000) { acked = 0; linkTv(); } else sendBoard(); }, 5000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && S.tvCode && (!conn || !conn.open || Date.now() - acked > 13000)) { acked = 0; linkTv(); } });
+
 /* ---------- screens ---------- */
+function tv() {
+  const url = new URL(location.hostname.endsWith("github.io") ? "tv" : "tv.html", location.href);
+  return `<h1>Show it on a TV</h1>
+  <p>On the TV or a laptop plugged into it, open this page:</p>
+  <p class="name" style="overflow-wrap:anywhere">${esc(url.host + url.pathname)}</p>
+  <p>It shows a five-letter code. Enter it here and the scoreboard follows your scoring.</p>
+  <form id="tvForm" class="row"><input id="tvCode" style="width:9em;text-transform:uppercase;letter-spacing:.12em;font-weight:800" maxlength="5" value="${esc(S.tvCode)}" placeholder="Code" aria-label="TV code" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="main">Connect</button>${S.tvCode ? `<button type="button" data-act="unlink">Disconnect</button>` : ""}</form>
+  <p id="tvStatus" class="name" role="status" style="margin-top:12px">${esc(tvStatus)}</p>
+  <h2>Save the ending</h2>
+  <p>Hide the totals on the TV for the last round. Each place then appears on the TV as you reveal it on Results.</p>
+  <button data-act="tvHide" aria-pressed="${S.tvHide}" class="${S.tvHide ? "main" : ""}">${S.tvHide ? "Totals hidden. Show them" : "Hide totals on the TV"}</button>
+  <h2>Scoring on the same computer?</h2>
+  <p>No code needed. <a href="tv.html" target="_blank" rel="noopener">Open the scoreboard</a> in a second window and drag it to the TV.</p>`;
+}
+
 function setup() {
   const n = S.players.length;
   return `<h1>Who's playing?</h1>
@@ -198,7 +268,7 @@ function results() {
 }
 
 function render() {
-  app.innerHTML = {setup, rounds, results}[S.view]();
+  app.innerHTML = {setup, rounds, results, tv}[S.view]();
   document.querySelectorAll("nav button").forEach(b => b.dataset.v === S.view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   const inRound = S.view === "rounds" && S.players.length > 1;
   document.body.style.background = inRound ? S.players[S.round].colour : "";
@@ -230,7 +300,9 @@ const acts = {
   shuffle: () => { for (let i = S.players.length - 1; i > 0; i--) swap(i, Math.floor(Math.random() * (i + 1))); render(); },
   remove: d => { S.players = S.players.filter(p => p.id !== d.id); delete S.scores[d.id]; Object.values(S.scores).forEach(r => delete r[d.id]); S.shown = 0; render(); },
   clearScores: () => { S.scores = {}; S.round = S.shown = 0; render(); },
-  clearAll: () => { S = blank(); render(); top0(); },
+  tvHide: () => { S.tvHide = !S.tvHide; S.shown = 0; render(); },
+  unlink: () => { S.tvCode = ""; dropTv(); setTv(""); render(); },
+  clearAll: () => { S = {...blank(), tvCode: S.tvCode}; render(); top0(); },
   plus: d => bump(d.id, 1),
   minus: d => bump(d.id, -1),
   zero: () => { missing(S.players[S.round].id).forEach(p => bump(p.id, 0)); },
@@ -276,6 +348,11 @@ document.addEventListener("change", e => { // tidy anything that wasn't a valid 
 });
 document.addEventListener("submit", e => {
   e.preventDefault();
+  if (e.target.id === "tvForm") {
+    const c = document.getElementById("tvCode").value.trim().toUpperCase();
+    if (!/^[A-Z]{5}$/.test(c)) return setTv("The code is the five letters on the TV.");
+    S.tvCode = c; render(); linkTv(); return;
+  }
   const name = document.getElementById("newName").value.trim();
   if (!name) return;
   S.players.push({id: "p" + S.next, name, topic: "", max: null, colour: COLOURS[S.next % COLOURS.length]});
@@ -284,6 +361,7 @@ document.addEventListener("submit", e => {
   document.getElementById("newName").focus();
 });
 render();
+if (S.tvCode) linkTv();
 </script>
 </body>
 </html>

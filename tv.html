@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quiz scoreboard</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap">
+<style>
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:#1c1633;color:#fff;font:600 2.6vh/1.25 "Bricolage Grotesque",system-ui,sans-serif;overflow:hidden}
+[hidden]{display:none!important}
+#wait{height:100%;display:flex;flex-direction:column;justify-content:center;padding:6vh 7vw}
+#wait h1{font-size:9vh;line-height:1;letter-spacing:-.03em;margin:0 0 5vh}
+#wait p{font-size:4vh;font-weight:400;margin:0;max-width:26em}
+.bigcode{font-size:25vh;font-weight:800;line-height:1.1;letter-spacing:.06em;color:#ffc53d;margin:2vh 0}
+#board{height:100%;display:flex}
+#rail{width:28%;flex:none;padding:5vh 2.2vw 4vh;color:#1c1633;background:#ffc53d;display:flex;flex-direction:column;transition:background .6s}
+#count{font-size:3.4vh}
+#topic{font-size:8vh;font-weight:800;line-height:1;letter-spacing:-.03em;margin:2vh 0;overflow-wrap:break-word;word-wrap:break-word}
+#topic.long{font-size:5.6vh}
+#host{font-size:3.4vh}
+#foot{margin-top:auto;font-size:2.3vh}
+#foot button{font:inherit;color:#fff;background:#1c1633;border:0;border-radius:1vh;padding:1vh 1.6vh;margin-top:1.4vh;cursor:pointer}
+#rows{position:relative;flex:1;margin:3vh 2.6vw 3vh 2vw}
+.r{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;transition:transform .9s cubic-bezier(.3,.9,.3,1)}
+.pl{width:9%;font-weight:800;opacity:.75}
+.nm{width:25%;padding-right:1.5vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.track{flex:1;height:56%;display:flex}
+.track i{display:block;height:100%;background:var(--c);width:0;border-right:.35vh solid #1c1633;transition:width .9s cubic-bezier(.3,.9,.3,1)}
+.track i:last-child{border-right:0}
+.tt{width:18%;text-align:right;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.gn{width:11%;text-align:right;font-variant-numeric:tabular-nums;color:var(--c)}
+@media(orientation:portrait){#board{flex-direction:column}#rail{width:auto;padding:3vh 5vw}#topic{font-size:5vh}.gn{display:none}.nm{width:32%}.tt{width:24%}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<section id="wait">
+  <h1>Ready for the scores</h1>
+  <p>On the scorekeeper's phone, open the quiz, tap TV and enter this code:</p>
+  <div class="bigcode code"></div>
+  <p id="waitNote"></p>
+</section>
+<section id="board" hidden>
+  <div id="rail">
+    <div id="count"></div><div id="topic"></div><div id="host"></div>
+    <div id="foot"><div id="link"></div><div>TV code <span class="code"></span></div><button id="full">Full screen</button></div>
+  </div>
+  <div id="rows"></div>
+</section>
+<script src="peerjs.min.js"></script>
+<script>
+"use strict";
+// This page only draws. The scorekeeper's page works out the scores and sends a finished board,
+// either over a direct connection (another device) or through localStorage (same browser).
+var PREFIX = "round-robin-quiz-tv-", BOARD = "round-robin-quiz-board", CODE = "round-robin-quiz-tvcode", LAST = "round-robin-quiz-tvlast";
+function get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+function put(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function $(id) { return document.getElementById(id); }
+
+var code = get(CODE);
+if (!/^[A-Z]{5}$/.test(code || "")) {
+  code = "";
+  while (code.length < 5) code += "ACDEFGHJKLMNPRTUVWXY".charAt(Math.floor(Math.random() * 20));
+  put(CODE, code);
+}
+document.querySelectorAll(".code").forEach(function (e) { e.textContent = code; });
+
+/* ---------- drawing ---------- */
+var els = {};
+function row(id) {
+  if (els[id]) return els[id];
+  var e = document.createElement("div");
+  e.className = "r";
+  e.innerHTML = '<span class="pl"></span><span class="nm"></span><span class="track"></span><span class="gn"></span><span class="tt"></span>';
+  $("rows").appendChild(e);
+  return els[id] = e;
+}
+function ord(n) { return n + (n % 100 > 10 && n % 100 < 14 ? "th" : ["th","st","nd","rd"][n % 10] || "th"); }
+function colour(c) { return /^#[0-9a-f]{6}$/i.test(c) ? c : "#ffc53d"; }
+function draw(b) {
+  var ok = b && Array.isArray(b.rows) && b.rows.length > 1;
+  $("wait").hidden = !!ok; $("board").hidden = !ok;
+  if (!ok) return;
+  $("rail").style.background = colour(b.colour);
+  $("count").textContent = b.count; $("topic").textContent = b.title; $("host").textContent = b.sub;
+  $("topic").className = String(b.title).length > 22 || /\S{11}/.test(b.title) ? "long" : "";
+  var n = b.rows.length, h = Math.min(94 / n, 17), seen = {};
+  var scale = Math.max.apply(null, [b.worth].concat(b.rows.map(function (r) { return r.total || 0; })));
+  b.rows.forEach(function (r, i) {
+    var e = row(r.id), k = e.children, parts = r.parts || [];
+    seen[r.id] = 1;
+    e.style.setProperty("--c", colour(r.colour));
+    e.style.height = h + "vh";
+    e.style.transform = "translateY(" + i * h + "vh)";
+    k[0].textContent = r.place ? ord(r.place) : ""; k[0].style.fontSize = h * .3 + "vh";
+    k[1].textContent = r.name; k[1].style.fontSize = Math.min(h * .4, 5.4) * Math.max(.5, Math.min(1, 8.5 / (r.name.length || 1))) + "vh";
+    while (k[2].children.length > parts.length) k[2].removeChild(k[2].lastChild);
+    while (k[2].children.length < parts.length) k[2].appendChild(document.createElement("i"));
+    k[2].offsetWidth; // so new bar segments grow from zero
+    parts.forEach(function (p, j) { k[2].children[j].style.width = (p || 0) / scale * 100 + "%"; k[2].children[j].style.borderRightWidth = p ? "" : "0"; });
+    k[3].textContent = typeof r.gain === "number" ? "+" + r.gain.toFixed(2) : ""; k[3].style.fontSize = Math.min(h * .26, 3.2) + "vh";
+    k[4].textContent = typeof r.total === "number" ? r.total.toFixed(2) : "?"; k[4].style.fontSize = Math.min(h * .52, 7.4) + "vh";
+  });
+  Object.keys(els).forEach(function (id) { if (!seen[id]) { els[id].remove(); delete els[id]; } });
+}
+
+/* ---------- same browser ---------- */
+function parse(s) { try { return JSON.parse(s); } catch (e) { return null; } }
+var local = parse(get(BOARD));
+draw(local || parse(get(LAST)));
+window.addEventListener("storage", function (e) { if (e.key === BOARD) draw(parse(e.newValue)); });
+
+/* ---------- another device ---------- */
+var peer, heard = 0, ever = false;
+function start() {
+  if (peer) peer.destroy();
+  if (!window.Peer) { $("waitNote").textContent = "This browser can't connect to a phone. Mirror the phone's screen instead."; return; }
+  var me = peer = new Peer(PREFIX + code, {});
+  var again = function () { if (me === peer) { peer = null; me.destroy(); setTimeout(start, 4000); } };
+  me.on("open", function () { $("waitNote").textContent = ""; });
+  me.on("error", function (e) {
+    if (e.type === "webrtc" || e.type === "peer-unavailable") return;
+    if (e.type !== "unavailable-id") $("waitNote").textContent = "Can't reach the internet. Trying again.";
+    again();
+  });
+  me.on("disconnected", function () { setTimeout(function () { if (me === peer && !me.destroyed && me.disconnected) me.reconnect(); }, 3000); });
+  me.on("connection", function (c) {
+    c.on("data", function (m) {
+      if (!m || m.type !== "board") return;
+      heard = Date.now(); ever = true;
+      put(LAST, JSON.stringify(m.board)); draw(m.board); status();
+      c.send({type: "ok"});
+    });
+  });
+}
+function status() { $("link").textContent = !ever ? "" : Date.now() - heard < 15000 ? "Live" : "Phone asleep or offline. Showing the last scores."; }
+setInterval(status, 3000);
+start();
+
+/* ---------- keep the screen on ---------- */
+function awake() { if (navigator.wakeLock && document.visibilityState === "visible") navigator.wakeLock.request("screen").catch(function () {}); }
+awake(); document.addEventListener("visibilitychange", awake);
+var root = document.documentElement;
+if (!root.requestFullscreen) $("full").hidden = true;
+$("full").onclick = function () { root.requestFullscreen(); awake(); };
+document.addEventListener("fullscreenchange", function () { $("full").hidden = !!document.fullscreenElement; });
+</script>
+</body>
+</html>
