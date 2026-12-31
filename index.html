@@ -50,6 +50,7 @@ input,textarea{width:100%;min-height:44px;padding:8px 12px;border:2px solid var(
 .edit .outof input{width:46px;padding:4px 2px}
 .edit .row button{padding:4px 10px}
 .pts{display:block;font-weight:400;font-size:15px;color:var(--soft)}
+.ask{margin:0 0 20px}.ask p{margin-bottom:8px}
 .warn{background:#fff;border:2px solid var(--ink);border-radius:12px;padding:12px;margin-bottom:16px}
 .dots{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
 .dots button{width:44px;padding:0;background:transparent}
@@ -85,26 +86,28 @@ td.own{background:var(--c);font-weight:600}
 const KEY = "round-robin-quiz-v1";
 const ROUND_WORTH = 5; // every round is rescaled to this many points
 const COLOURS = ["#ffc53d","#7cc8ff","#ff9384","#8fe0a8","#c9a6ff","#ffab57","#f7a1cd","#6fdad1"];
-const blank = () => ({players:[], scores:{}, view:"setup", round:0, shown:0, next:0, tvCode:"", tvHide:false});
+const blank = () => ({players:[], scores:{}, askers:{}, view:"setup", round:0, shown:0, next:0, tvCode:"", tvHide:false});
 let S = blank();
 try { const old = JSON.parse(localStorage.getItem(KEY)); if (old && Array.isArray(old.players)) S = {...S, ...old}; } catch {}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} sendBoard(); };
 
 /* ---------- scoring ---------- */
 const scoreOf = (writer, player) => { const v = (S.scores[writer] || {})[player]; return Number.isFinite(v) ? v : null; };
-const others = w => S.players.filter(p => p.id !== w);
+// Askers in a round: its writer, plus anyone marked as also asking the questions.
+const isAsker = (w, p) => w === p || !!(S.askers[w] || {})[p];
+const others = w => S.players.filter(p => !isAsker(w, p.id)); // the people answering
 const playerById = id => S.players.find(p => p.id === id);
 const maxOf = w => { const m = playerById(w).max; return Number.isFinite(m) && m > 0 ? m : null; };
 const missing = w => others(w).filter(p => scoreOf(w, p.id) === null);
-const complete = w => maxOf(w) !== null && !missing(w).length;
+const complete = w => maxOf(w) !== null && others(w).length > 0 && !missing(w).length;
 const rescale = (w, raw) => raw === null || maxOf(w) === null ? null : raw / maxOf(w) * ROUND_WORTH;
-// The question-writer gets the mean score of everyone else who played the round.
+// Every question-asker gets the mean score of the people answering.
 function rawAverage(w) {
   const v = others(w).map(p => scoreOf(w, p.id)).filter(x => x !== null);
   return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
 }
 const average = w => rescale(w, rawAverage(w));
-const points = (w, p) => w === p ? average(w) : rescale(w, scoreOf(w, p));
+const points = (w, p) => isAsker(w, p) ? average(w) : rescale(w, scoreOf(w, p));
 function standings() {
   const rows = S.players.map(p => ({p, total: S.players.reduce((t, w) => t + (points(w.id, p.id) || 0), 0)}));
   rows.sort((a, b) => b.total - a.total);
@@ -212,7 +215,7 @@ function setup() {
   </div>
   <h2>How the scoring works</h2>
   <p>Every round is worth ${ROUND_WORTH} points, however many questions it has. For example, 6 right out of 8 becomes ${fmt(6 / 8 * ROUND_WORTH)}.</p>
-  <p>You can't answer your own questions, so in your round you get the average of everyone else's scores. A very easy or very hard round then moves everyone's total by the same amount on average, and writing it gives you no advantage.</p>
+  <p>You can't answer your own questions, so in your round you get the average of everyone else's scores. A very easy or very hard round then moves everyone's total by the same amount on average, and writing it gives you no advantage. If someone helps ask the questions, mark them on that round and they get the average too.</p>
   ${n ? `<h2>Start again</h2><div class="row">
     <button data-act="clearScores" data-confirm="Tap again to clear">Clear scores</button>
     <button data-act="clearAll" data-confirm="Tap again to erase">Erase everything</button></div>` : ""}`;
@@ -231,8 +234,10 @@ function rounds() {
     <span class="step"><button data-act="minus" data-id="${p.id}" aria-label="Take a point from ${esc(nameOf(p))}">−</button>
     <input inputmode="decimal" data-score="${p.id}" value="${v === null ? "" : v}" placeholder="–" aria-label="Score for ${esc(nameOf(p))}" autocomplete="off">
     <button data-act="plus" data-id="${p.id}" aria-label="Give ${esc(nameOf(p))} a point">+</button></span></li>`; }).join("")}</ul>
-  <div class="writer row" aria-live="polite"><span class="grow"><span class="name">${esc(nameOf(w))}</span><small id="avgNote"></small></span><b id="avg"></b></div>
+  <div class="writer row" aria-live="polite"><span class="grow"><span class="name">${S.players.filter(p => isAsker(w.id, p.id)).map(p => esc(nameOf(p))).join(" & ")}</span><small id="avgNote"></small></span><b id="avg"></b></div>
   <div id="gap"></div>
+  ${S.players.length > 2 ? `<div class="ask"><p id="askLabel">Anyone else asking questions this round? Tap them to give them the average too.</p>
+  <div class="row" role="group" aria-labelledby="askLabel">${S.players.filter(p => p.id !== w.id).map(p => { const on = isAsker(w.id, p.id); return `<button data-act="asker" data-id="${p.id}" aria-pressed="${on}" class="${on ? "main" : ""}" ${!on && others(w.id).length < 2 ? "disabled" : ""}>${on ? "✓ " : ""}${esc(nameOf(p))}</button>`; }).join("")}</div></div>` : ""}
   <div class="row"><button data-act="round" data-i="${S.round-1}" ${S.round ? "" : "disabled"}>Previous</button>
   ${last ? `<button class="main grow" data-act="view" data-v="results">Go to results</button>` : `<button class="main grow" data-act="round" data-i="${S.round+1}">Next: ${esc(nameOf(S.players[S.round+1]))}</button>`}</div>`;
 }
@@ -240,13 +245,13 @@ function refreshRound() {
   const w = S.players[S.round], m = missing(w.id);
   const max = maxOf(w.id), over = max === null ? [] : others(w.id).filter(p => scoreOf(w.id, p.id) > max);
   document.getElementById("avg").textContent = fmt(average(w.id));
-  document.getElementById("avgNote").textContent = "Question-writer, gets the average" + (average(w.id) === null ? "" : ` (${fmt(rawAverage(w.id))} out of ${max})`);
+  document.getElementById("avgNote").textContent = (S.players.filter(p => isAsker(w.id, p.id)).length > 1 ? "Question-askers, each get the average" : "Question-asker, gets the average") + (average(w.id) === null ? "" : ` (${fmt(rawAverage(w.id))} out of ${max})`);
   document.querySelectorAll("[data-pts]").forEach(el => { const v = points(w.id, el.dataset.pts); el.textContent = v === null ? "" : `${fmt(v)} of ${ROUND_WORTH} points`; });
   const names = list => list.map(p => esc(nameOf(p))).join(", ");
   let h = "";
   if (max === null) h += `<div class="warn">Enter what this round is out of, so the scores can be converted to ${ROUND_WORTH} points.</div>`;
   if (over.length) h += `<div class="warn">${names(over)} scored more than ${max}. Check the score or what the round is out of.</div>`;
-  if (m.length && m.length < S.players.length - 1) h += `<div class="warn"><p style="margin-bottom:10px">No score yet for ${names(m)}. Blanks are left out of the average.</p><button data-act="zero">Set blanks to 0</button></div>`;
+  if (m.length && m.length < others(w.id).length) h += `<div class="warn"><p style="margin-bottom:10px">No score yet for ${names(m)}. Blanks are left out of the average.</p><button data-act="zero">Set blanks to 0</button></div>`;
   document.getElementById("gap").innerHTML = h;
   const dot = document.querySelectorAll(".dots button")[S.round];
   if (dot) dot.classList.toggle("done", complete(w.id));
@@ -262,8 +267,8 @@ function results() {
   ${shown ? `<ul class="list" aria-live="polite">${rows.slice(n - shown).map(r => `<li class="row result ${r.place === 1 && all ? "win" : ""}" style="--c:${r.p.colour};flex-wrap:nowrap"><span class="place">${ord(r.place)}</span><span class="grow name">${esc(nameOf(r.p))}</span><span class="total">${fmt(r.total)}</span></li>`).join("")}</ul>` : ""}
   ${all ? "" : `<div class="row"><button class="main grow" data-act="reveal">Reveal ${ord(next.place)} place</button><button data-act="revealAll">Show all</button></div>`}
   ${all ? `<h2>Round by round</h2><div class="scroll" tabindex="0" role="region" aria-label="Scores by round"><table><thead><tr><th scope="col">Player</th><th scope="col">Total</th>${S.players.map((p, i) => `<th scope="col">${esc(p.topic.trim() || "Round " + (i+1))}</th>`).join("")}</tr></thead><tbody>
-  ${rows.map(r => `<tr style="--c:${r.p.colour}"><th scope="row">${esc(nameOf(r.p))}</th><td><b>${fmt(r.total)}</b></td>${S.players.map(w => `<td class="${w.id === r.p.id ? "own" : ""}">${fmt(points(w.id, r.p.id))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-  <p class="note" style="margin-top:10px">Every round is converted to ${ROUND_WORTH} points. Coloured cells are the average given to that round's writer.</p>
+  ${rows.map(r => `<tr style="--c:${r.p.colour}"><th scope="row">${esc(nameOf(r.p))}</th><td><b>${fmt(r.total)}</b></td>${S.players.map(w => `<td class="${isAsker(w.id, r.p.id) ? "own" : ""}">${fmt(points(w.id, r.p.id))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+  <p class="note" style="margin-top:10px">Every round is converted to ${ROUND_WORTH} points. Coloured cells are the average given to that round's question-askers.</p>
   <div class="row"><button data-act="copy">Copy results</button><button data-act="hide">Hide and reveal again</button></div><div id="copyOut"></div>` : ""}`;
 }
 
@@ -298,13 +303,14 @@ const acts = {
   up: d => { swap(+d.i, +d.i - 1); render(); },
   down: d => { swap(+d.i, +d.i + 1); render(); },
   shuffle: () => { for (let i = S.players.length - 1; i > 0; i--) swap(i, Math.floor(Math.random() * (i + 1))); render(); },
-  remove: d => { S.players = S.players.filter(p => p.id !== d.id); delete S.scores[d.id]; Object.values(S.scores).forEach(r => delete r[d.id]); S.shown = 0; render(); },
-  clearScores: () => { S.scores = {}; S.round = S.shown = 0; render(); },
+  remove: d => { S.players = S.players.filter(p => p.id !== d.id); delete S.scores[d.id]; delete S.askers[d.id]; Object.values(S.askers).forEach(r => delete r[d.id]); Object.values(S.scores).forEach(r => delete r[d.id]); S.shown = 0; render(); },
+  clearScores: () => { S.scores = {}; S.askers = {}; S.round = S.shown = 0; render(); },
   tvHide: () => { S.tvHide = !S.tvHide; S.shown = 0; render(); },
   unlink: () => { S.tvCode = ""; dropTv(); setTv(""); render(); },
   clearAll: () => { S = {...blank(), tvCode: S.tvCode}; render(); top0(); },
   plus: d => bump(d.id, 1),
   minus: d => bump(d.id, -1),
+  asker: d => { const w = S.players[S.round].id; S.askers[w] = S.askers[w] || {}; if (S.askers[w][d.id]) delete S.askers[w][d.id]; else S.askers[w][d.id] = true; S.shown = 0; render(); },
   zero: () => { missing(S.players[S.round].id).forEach(p => bump(p.id, 0)); },
   reveal: () => { S.shown++; render(); },
   revealAll: () => { S.shown = S.players.length; render(); },
