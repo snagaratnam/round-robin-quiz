@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Round Robin Quiz</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap">
+<style>
+:root{--ink:#1c1633;--soft:#5b5670;--line:#dcd9e6;--card:#fff;--page:#eceaf4}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:17px/1.45 "Bricolage Grotesque",system-ui,sans-serif;min-height:100vh;transition:background .25s}
+main{max-width:640px;margin:0 auto;padding:20px 16px 64px}
+nav{position:sticky;top:0;z-index:2;background:var(--ink)}
+nav div{max-width:640px;margin:0 auto;display:flex}
+nav button{flex:1;min-height:52px;border:0;border-radius:0;background:none;color:#fff;border-bottom:4px solid transparent}
+nav button[aria-current=page]{border-bottom-color:#fff}
+h1{font-size:clamp(34px,10vw,52px);line-height:1;letter-spacing:-.03em;margin:12px 0 10px;overflow-wrap:anywhere}
+h2{font-size:22px;margin:32px 0 10px}
+p{margin:0 0 16px}
+button,input,textarea{font:inherit;color:inherit}
+button{font-weight:600;min-height:44px;padding:8px 16px;border:2px solid var(--ink);border-radius:10px;background:#fff;cursor:pointer}
+button:disabled{opacity:.35;cursor:default}
+button.main{background:var(--ink);color:#fff}
+button.armed{background:#b3202c;border-color:#b3202c;color:#fff}
+:focus-visible{outline:3px solid #2f5bff;outline-offset:2px}
+input,textarea{width:100%;min-height:44px;padding:8px 12px;border:2px solid var(--line);border-radius:10px;background:#fff}
+.list{list-style:none;margin:0 0 16px;padding:0;background:var(--card);border-radius:16px;overflow:hidden}
+.list>li{padding:12px 14px;border-bottom:1px solid var(--line)}
+.list>li:last-child{border-bottom:0}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.name{font-weight:600}
+.edit{border-left:10px solid var(--c)}
+.edit .fields{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+.edit button{padding:4px 12px;border-color:var(--line)}
+.edit button.armed{border-color:#b3202c}
+.step{display:flex;gap:6px;flex:none}
+.step button{width:48px;padding:0;font-size:24px;line-height:1}
+.step input{width:70px;text-align:center;font-weight:800;font-size:20px;padding:4px}
+.writer{background:var(--ink);color:#fff;border-radius:16px;padding:14px;margin-bottom:16px}
+.writer b,.total{font-size:30px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+.writer small{display:block;opacity:.85;font-size:15px}
+.outof{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.outof input{width:64px;text-align:center;font-weight:600;padding:4px}
+.edit .row{gap:6px}
+.edit .outof{gap:6px}
+.edit .outof input{width:46px;padding:4px 2px}
+.edit .row button{padding:4px 10px}
+.pts{display:block;font-weight:400;font-size:15px;color:var(--soft)}
+.warn{background:#fff;border:2px solid var(--ink);border-radius:12px;padding:12px;margin-bottom:16px}
+.dots{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.dots button{width:44px;padding:0;background:transparent}
+.dots button.done{background:#fff}
+.dots button[aria-current=step]{background:var(--ink);color:#fff}
+.place{width:44px;font-weight:800;font-size:20px;flex:none}
+.result{background:var(--c);animation:pop .3s ease-out}
+.result.win{padding:26px 14px}
+.result.win .name{font-size:30px;font-weight:800;line-height:1.1}
+.result.win .total{font-size:44px}
+@keyframes pop{from{transform:translateY(12px);opacity:0}}
+.scroll{overflow-x:auto;background:#fff;border-radius:16px}
+table{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}
+th,td{padding:10px 12px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child{text-align:left;position:sticky;left:0;background:#fff}
+td.own{background:var(--c);font-weight:600}
+.note{color:var(--soft);font-size:15px}
+.onColour{color:var(--ink)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media(max-width:400px){.step button{width:44px}.step input{width:58px}}
+</style>
+</head>
+<body>
+<nav aria-label="Quiz sections"><div>
+<button data-act="view" data-v="setup">Players</button>
+<button data-act="view" data-v="rounds">Rounds</button>
+<button data-act="view" data-v="results">Results</button>
+</div></nav>
+<main id="app"></main>
+<script>
+"use strict";
+const KEY = "round-robin-quiz-v1";
+const ROUND_WORTH = 5; // every round is rescaled to this many points
+const COLOURS = ["#ffc53d","#7cc8ff","#ff9384","#8fe0a8","#c9a6ff","#ffab57","#f7a1cd","#6fdad1"];
+const blank = () => ({players:[], scores:{}, view:"setup", round:0, shown:0, next:0});
+let S = blank();
+try { const old = JSON.parse(localStorage.getItem(KEY)); if (old && Array.isArray(old.players)) S = {...S, ...old}; } catch {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch {} };
+
+/* ---------- scoring ---------- */
+const scoreOf = (writer, player) => { const v = (S.scores[writer] || {})[player]; return Number.isFinite(v) ? v : null; };
+const others = w => S.players.filter(p => p.id !== w);
+const playerById = id => S.players.find(p => p.id === id);
+const maxOf = w => { const m = playerById(w).max; return Number.isFinite(m) && m > 0 ? m : null; };
+const missing = w => others(w).filter(p => scoreOf(w, p.id) === null);
+const complete = w => maxOf(w) !== null && !missing(w).length;
+const rescale = (w, raw) => raw === null || maxOf(w) === null ? null : raw / maxOf(w) * ROUND_WORTH;
+// The question-writer gets the mean score of everyone else who played the round.
+function rawAverage(w) {
+  const v = others(w).map(p => scoreOf(w, p.id)).filter(x => x !== null);
+  return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+}
+const average = w => rescale(w, rawAverage(w));
+const points = (w, p) => w === p ? average(w) : rescale(w, scoreOf(w, p));
+function standings() {
+  const rows = S.players.map(p => ({p, total: S.players.reduce((t, w) => t + (points(w.id, p.id) || 0), 0)}));
+  rows.sort((a, b) => b.total - a.total);
+  // Ties share a place; the tolerance stops floating-point dust from splitting them.
+  rows.forEach((r, i) => r.place = i && Math.abs(rows[i-1].total - r.total) < 1e-9 ? rows[i-1].place : i + 1);
+  return rows;
+}
+
+/* ---------- helpers ---------- */
+const app = document.getElementById("app");
+const esc = s => String(s).replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+const nameOf = p => p.name.trim() || "Player " + (S.players.indexOf(p) + 1);
+const fmt = n => n === null ? "–" : String(Math.round(n * 100) / 100);
+const ord = n => n + (n % 100 > 10 && n % 100 < 14 ? "th" : ["th","st","nd","rd"][n % 10] || "th");
+const doneCount = () => S.players.filter(p => complete(p.id)).length;
+
+/* ---------- screens ---------- */
+function setup() {
+  const n = S.players.length;
+  return `<h1>Who's playing?</h1>
+  <p>Everyone writes and hosts one round. Rounds run in the order below. "Out of" is the number of points available in the round, usually the number of questions.</p>
+  ${n ? `<ul class="list">${S.players.map((p, i) => `<li class="edit" style="--c:${p.colour}">
+    <div class="fields">
+      <input data-field="name" data-id="${p.id}" value="${esc(p.name)}" aria-label="Name of player ${i+1}" placeholder="Name">
+      <input data-field="topic" data-id="${p.id}" value="${esc(p.topic)}" aria-label="Round topic for player ${i+1}" placeholder="Round topic">
+    </div>
+    <div class="row"><label class="grow outof">Out of <input inputmode="decimal" data-max="${p.id}" value="${p.max || ""}" placeholder="?" aria-label="Points available in round ${i+1}" autocomplete="off"></label>
+      <button data-act="up" data-i="${i}" aria-label="Move round ${i+1} earlier" ${i ? "" : "disabled"}>↑</button>
+      <button data-act="down" data-i="${i}" aria-label="Move round ${i+1} later" ${i < n-1 ? "" : "disabled"}>↓</button>
+      <button data-act="remove" data-id="${p.id}" data-confirm="Tap again to remove">Remove</button>
+    </div></li>`).join("")}</ul>` : ""}
+  <form id="add" class="row"><input class="grow" id="newName" style="width:auto" placeholder="Add a player" aria-label="New player's name" autocomplete="off" enterkeyhint="done"><button>Add</button></form>
+  <div class="row" style="margin-top:20px">
+    <button class="main" data-act="start" ${n < 2 ? "disabled" : ""}>${Object.keys(S.scores).length ? "Back to the rounds" : "Start the quiz"}</button>
+    <button data-act="shuffle" ${n < 2 ? "disabled" : ""}>Shuffle order</button>
+  </div>
+  <h2>How the scoring works</h2>
+  <p>Every round is worth ${ROUND_WORTH} points, however many questions it has. For example, 6 right out of 8 becomes ${fmt(6 / 8 * ROUND_WORTH)}.</p>
+  <p>You can't answer your own questions, so in your round you get the average of everyone else's scores. A very easy or very hard round then moves everyone's total by the same amount on average, and writing it gives you no advantage.</p>
+  ${n ? `<h2>Start again</h2><div class="row">
+    <button data-act="clearScores" data-confirm="Tap again to clear">Clear scores</button>
+    <button data-act="clearAll" data-confirm="Tap again to erase">Erase everything</button></div>` : ""}`;
+}
+
+function rounds() {
+  if (S.players.length < 2) return `<h1>No rounds yet</h1><p>Add at least two players first.</p><button class="main" data-act="view" data-v="setup">Add players</button>`;
+  S.round = Math.min(S.round, S.players.length - 1);
+  const w = S.players[S.round], last = S.round === S.players.length - 1;
+  return `<div class="dots">${S.players.map((p, i) => `<button data-act="round" data-i="${i}" class="${complete(p.id) ? "done" : ""}" ${i === S.round ? 'aria-current="step"' : ""} aria-label="Round ${i+1}, ${esc(nameOf(p))}${complete(p.id) ? ", scored" : ""}">${i+1}</button>`).join("")}</div>
+  <h1>${esc(w.topic.trim() || nameOf(w) + "'s round")}</h1>
+  <p>${w.topic.trim() ? `Hosted by <b>${esc(nameOf(w))}</b>. ` : ""}Tap + for each right answer, or type a score.</p>
+  <label class="outof" style="margin-bottom:16px;font-weight:600">This round is out of <input inputmode="decimal" data-max="${w.id}" value="${w.max || ""}" placeholder="?" autocomplete="off"></label>
+  <ul class="list">${others(w.id).map(p => { const v = scoreOf(w.id, p.id); return `<li class="row" style="flex-wrap:nowrap">
+    <span class="grow name">${esc(nameOf(p))}<span class="pts" data-pts="${p.id}"></span></span>
+    <span class="step"><button data-act="minus" data-id="${p.id}" aria-label="Take a point from ${esc(nameOf(p))}">−</button>
+    <input inputmode="decimal" data-score="${p.id}" value="${v === null ? "" : v}" placeholder="–" aria-label="Score for ${esc(nameOf(p))}" autocomplete="off">
+    <button data-act="plus" data-id="${p.id}" aria-label="Give ${esc(nameOf(p))} a point">+</button></span></li>`; }).join("")}</ul>
+  <div class="writer row" aria-live="polite"><span class="grow"><span class="name">${esc(nameOf(w))}</span><small id="avgNote"></small></span><b id="avg"></b></div>
+  <div id="gap"></div>
+  <div class="row"><button data-act="round" data-i="${S.round-1}" ${S.round ? "" : "disabled"}>Previous</button>
+  ${last ? `<button class="main grow" data-act="view" data-v="results">Go to results</button>` : `<button class="main grow" data-act="round" data-i="${S.round+1}">Next: ${esc(nameOf(S.players[S.round+1]))}</button>`}</div>`;
+}
+function refreshRound() {
+  const w = S.players[S.round], m = missing(w.id);
+  const max = maxOf(w.id), over = max === null ? [] : others(w.id).filter(p => scoreOf(w.id, p.id) > max);
+  document.getElementById("avg").textContent = fmt(average(w.id));
+  document.getElementById("avgNote").textContent = "Question-writer, gets the average" + (average(w.id) === null ? "" : ` (${fmt(rawAverage(w.id))} out of ${max})`);
+  document.querySelectorAll("[data-pts]").forEach(el => { const v = points(w.id, el.dataset.pts); el.textContent = v === null ? "" : `${fmt(v)} of ${ROUND_WORTH} points`; });
+  const names = list => list.map(p => esc(nameOf(p))).join(", ");
+  let h = "";
+  if (max === null) h += `<div class="warn">Enter what this round is out of, so the scores can be converted to ${ROUND_WORTH} points.</div>`;
+  if (over.length) h += `<div class="warn">${names(over)} scored more than ${max}. Check the score or what the round is out of.</div>`;
+  if (m.length && m.length < S.players.length - 1) h += `<div class="warn"><p style="margin-bottom:10px">No score yet for ${names(m)}. Blanks are left out of the average.</p><button data-act="zero">Set blanks to 0</button></div>`;
+  document.getElementById("gap").innerHTML = h;
+  const dot = document.querySelectorAll(".dots button")[S.round];
+  if (dot) dot.classList.toggle("done", complete(w.id));
+}
+
+function results() {
+  const n = S.players.length, d = doneCount();
+  if (n < 2 || !S.players.some(p => average(p.id) !== null)) return `<h1>No scores yet</h1><p>Totals appear here once a round has scores and you've entered what it's out of.</p><button class="main" data-act="view" data-v="${n < 2 ? "setup" : "rounds"}">${n < 2 ? "Add players" : "Go to rounds"}</button>`;
+  const rows = standings(), shown = Math.min(S.shown, n), all = shown === n;
+  const next = rows[n - shown - 1];
+  return `<h1>${d === n ? "Final scores" : "Scores so far"}</h1>
+  <p>${d === n ? `All ${n} rounds are in, each worth ${ROUND_WORTH} points. The maximum is ${n * ROUND_WORTH}.` : `${d} of ${n} rounds fully scored. Totals will change.`}</p>
+  ${shown ? `<ul class="list" aria-live="polite">${rows.slice(n - shown).map(r => `<li class="row result ${r.place === 1 && all ? "win" : ""}" style="--c:${r.p.colour};flex-wrap:nowrap"><span class="place">${ord(r.place)}</span><span class="grow name">${esc(nameOf(r.p))}</span><span class="total">${fmt(r.total)}</span></li>`).join("")}</ul>` : ""}
+  ${all ? "" : `<div class="row"><button class="main grow" data-act="reveal">Reveal ${ord(next.place)} place</button><button data-act="revealAll">Show all</button></div>`}
+  ${all ? `<h2>Round by round</h2><div class="scroll" tabindex="0" role="region" aria-label="Scores by round"><table><thead><tr><th scope="col">Player</th><th scope="col">Total</th>${S.players.map((p, i) => `<th scope="col">${esc(p.topic.trim() || "Round " + (i+1))}</th>`).join("")}</tr></thead><tbody>
+  ${rows.map(r => `<tr style="--c:${r.p.colour}"><th scope="row">${esc(nameOf(r.p))}</th><td><b>${fmt(r.total)}</b></td>${S.players.map(w => `<td class="${w.id === r.p.id ? "own" : ""}">${fmt(points(w.id, r.p.id))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
+  <p class="note" style="margin-top:10px">Every round is converted to ${ROUND_WORTH} points. Coloured cells are the average given to that round's writer.</p>
+  <div class="row"><button data-act="copy">Copy results</button><button data-act="hide">Hide and reveal again</button></div><div id="copyOut"></div>` : ""}`;
+}
+
+function render() {
+  app.innerHTML = {setup, rounds, results}[S.view]();
+  document.querySelectorAll("nav button").forEach(b => b.dataset.v === S.view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  const inRound = S.view === "rounds" && S.players.length > 1;
+  document.body.style.background = inRound ? S.players[S.round].colour : "";
+  if (inRound) refreshRound();
+  save();
+}
+
+/* ---------- actions ---------- */
+function setScore(id, v) {
+  const w = S.players[S.round].id;
+  S.scores[w] = S.scores[w] || {};
+  if (v === null) delete S.scores[w][id]; else S.scores[w][id] = v;
+  S.shown = 0;
+  refreshRound(); save();
+}
+function bump(id, by) {
+  const v = Math.max(0, (scoreOf(S.players[S.round].id, id) || 0) + by);
+  document.querySelector(`[data-score="${id}"]`).value = v;
+  setScore(id, v);
+}
+const swap = (i, j) => { [S.players[i], S.players[j]] = [S.players[j], S.players[i]]; };
+const top0 = () => window.scrollTo(0, 0);
+const acts = {
+  view: d => { S.view = d.v; render(); top0(); },
+  start: () => { const i = S.players.findIndex(p => !complete(p.id)); S.round = i < 0 ? 0 : i; S.view = "rounds"; render(); top0(); },
+  round: d => { S.round = +d.i; render(); top0(); },
+  up: d => { swap(+d.i, +d.i - 1); render(); },
+  down: d => { swap(+d.i, +d.i + 1); render(); },
+  shuffle: () => { for (let i = S.players.length - 1; i > 0; i--) swap(i, Math.floor(Math.random() * (i + 1))); render(); },
+  remove: d => { S.players = S.players.filter(p => p.id !== d.id); delete S.scores[d.id]; Object.values(S.scores).forEach(r => delete r[d.id]); S.shown = 0; render(); },
+  clearScores: () => { S.scores = {}; S.round = S.shown = 0; render(); },
+  clearAll: () => { S = blank(); render(); top0(); },
+  plus: d => bump(d.id, 1),
+  minus: d => bump(d.id, -1),
+  zero: () => { missing(S.players[S.round].id).forEach(p => bump(p.id, 0)); },
+  reveal: () => { S.shown++; render(); },
+  revealAll: () => { S.shown = S.players.length; render(); },
+  hide: () => { S.shown = 0; render(); top0(); },
+  copy: async (d, b) => {
+    const text = "Quiz results\n" + standings().map(r => `${ord(r.place)}  ${nameOf(r.p)}  ${fmt(r.total)}`).join("\n");
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; }
+    catch { document.getElementById("copyOut").innerHTML = `<textarea readonly rows="8" style="margin-top:12px" aria-label="Results to copy">${esc(text)}</textarea>`; }
+  }
+};
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-act]");
+  if (!b) return;
+  if (b.dataset.confirm && !b.classList.contains("armed")) {
+    const label = b.textContent;
+    b.classList.add("armed"); b.textContent = b.dataset.confirm;
+    setTimeout(() => { b.classList.remove("armed"); b.textContent = label; }, 3000);
+    return;
+  }
+  acts[b.dataset.act](b.dataset, b);
+});
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (t.dataset.field) { S.players.find(p => p.id === t.dataset.id)[t.dataset.field] = t.value; save(); }
+  if (t.dataset.max) {
+    const v = parseFloat(t.value.replace(",", "."));
+    playerById(t.dataset.max).max = Number.isFinite(v) && v > 0 ? v : null;
+    S.shown = 0;
+    if (S.view === "rounds") refreshRound();
+    save();
+  }
+  if (t.dataset.score) {
+    const v = parseFloat(t.value.replace(",", "."));
+    setScore(t.dataset.score, Number.isFinite(v) && v >= 0 ? v : null);
+  }
+});
+document.addEventListener("change", e => { // tidy anything that wasn't a valid score
+  const t = e.target;
+  if (t.dataset.max) t.value = maxOf(t.dataset.max) || "";
+  if (t.dataset.score) { const v = scoreOf(S.players[S.round].id, t.dataset.score); t.value = v === null ? "" : v; }
+});
+document.addEventListener("submit", e => {
+  e.preventDefault();
+  const name = document.getElementById("newName").value.trim();
+  if (!name) return;
+  S.players.push({id: "p" + S.next, name, topic: "", max: null, colour: COLOURS[S.next % COLOURS.length]});
+  S.next++; S.shown = 0;
+  render();
+  document.getElementById("newName").focus();
+});
+render();
+</script>
+</body>
+</html>
